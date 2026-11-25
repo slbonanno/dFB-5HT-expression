@@ -1,0 +1,13 @@
+run,gsm,geo_name,condition,fraction,replicate,avg_spot_len
+SRR28053850,GSM8096434,EGFP_Rested_biol_rep1,rested,EGFP_pos,rep1,134
+SRR28053849,GSM8096435,FT_Rested_biol_rep1,rested,EGFP_neg,rep1,134
+SRR28053848,GSM8096436,EGFP_SD_biol_rep1,sleep_deprived,EGFP_pos,rep1,134
+SRR28053847,GSM8096437,FT_SD_biol_rep1,sleep_deprived,EGFP_neg,rep1,134
+SRR28053846,GSM8096438,EGFP_Rested_biol_rep2,rested,EGFP_pos,rep2,134
+SRR28053845,GSM8096439,FT_Rested_biol_rep2,rested,EGFP_neg,rep2,134
+SRR28053844,GSM8096440,EGFP_SD_biol_rep2,sleep_deprived,EGFP_pos,rep2,134
+SRR28053843,GSM8096441,FT_SD_biol_rep2,sleep_deprived,EGFP_neg,rep2,134
+SRR28053842,GSM8096442,EGFP_Rested_biol_rep3,rested,EGFP_pos,rep3,322
+SRR28053841,GSM8096443,FT_Rested_biol_rep3,rested,EGFP_neg,rep3,322
+SRR28053840,GSM8096444,EGFP_SD_biol_rep3,sleep_deprived,EGFP_pos,rep3,322
+SRR28053839,GSM8096445,FT_SD_biol_rep3,sleep_deprived,EGFP_neg,rep3,322

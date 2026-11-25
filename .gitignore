@@ -1,0 +1,8 @@
+.DS_Store
+*.fastq
+*.fastq.gz
+*.sra
+sra/
+fastq_tmp/
+results/
+logs/
