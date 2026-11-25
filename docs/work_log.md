@@ -38,3 +38,7 @@ Status
 ------
 - Done: data downloaded, metadata mapped, EGFP CDS extracted (720 bp, begins ATGGTGAGCAAGGGCGAGGAGCTGTTC).
 - Pending: p10 region verification (expect 711 bp), build of reference/derived/transgenes.fa, overnight pipeline run, Seurat analysis in R.
+
+Reference download
+------------------
+- ftp.flybase.net failed the TLS handshake from the command line (both curl builds); FlyBase's archive is now served from s3ftp.flybase.org. Files used: releases/FB2018_03/dmel_r6.22/fasta/dmel-all-chromosome-r6.22.fasta.gz and releases/FB2018_03/dmel_r6.22/gtf/dmel-all-r6.22.gtf.gz, saved in /Volumes/Lexar/sarnataro-2023/ref_flybase.
