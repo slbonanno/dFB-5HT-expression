@@ -6,3 +6,8 @@ sra/
 fastq_tmp/
 results/
 logs/
+.Renviron
+.RData
+*.Rdata
+.Rhistory
+.Rproj.user/
