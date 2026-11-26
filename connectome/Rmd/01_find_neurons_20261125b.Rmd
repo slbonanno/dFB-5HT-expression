@@ -1,0 +1,113 @@
+---
+title: "01 Find neurons in the hemibrain (ExR3, PLP 5-HT, 23E10 candidates, FB types)"
+output: html_document
+---
+
+Purpose: connect to neuPrint, confirm the dataset, and list the neurons and types
+we will use. Nothing is plotted here. Outputs are small CSVs in connectome/data/.
+
+```{r setup, message=FALSE}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(neuprintr)
+})
+if (!requireNamespace("rprojroot", quietly = TRUE)) install.packages("rprojroot")
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("connectome")),
+                 error = function(e) getwd())
+data_dir <- file.path(root, "connectome", "data")
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+cat("Repo root:", root, "\n")
+cat("Data dir: ", data_dir, "\n")
+```
+
+## Connect
+
+Credentials come from ~/.Renviron (neuprint_server, neuprint_token, neuprint_dataset).
+
+```{r connect}
+stopifnot(nzchar(Sys.getenv("neuprint_token")), nzchar(Sys.getenv("neuprint_server")))
+conn <- neuprint_login(
+  server  = Sys.getenv("neuprint_server"),
+  token   = Sys.getenv("neuprint_token"),
+  dataset = Sys.getenv("neuprint_dataset")
+)
+cat("Using dataset:", Sys.getenv("neuprint_dataset"), "\n")
+ds <- neuprint_datasets(conn = conn)
+cat("Datasets on this server:\n")
+print(names(ds))
+```
+
+## Known neurons from the old script
+
+```{r known}
+known_ids <- c(
+  ExR3_L  = 919763043,
+  ExR3_R  = 1036637638,
+  PLP01_R = 1324365879,
+  FB6A_1  = 5813055834,
+  FB6A_2  = 5813061495,
+  FB6A_3  = 946308203
+)
+known <- tryCatch(
+  neuprint_get_meta(known_ids, conn = conn),
+  error = function(e) { message("get_meta failed: ", conditionMessage(e)); NULL }
+)
+if (!is.null(known)) {
+  known$label <- names(known_ids)[match(known$bodyid, known_ids)]
+  print(known %>% select(any_of(c("label", "bodyid", "name", "type", "status", "pre", "post"))))
+}
+```
+
+## Search by name
+
+Finds all cells whose name matches. Check the side suffix (_L / _R) and how many
+cells there are per side.
+
+```{r search}
+find_by_name <- function(pattern) {
+  res <- tryCatch(neuprint_search(pattern, conn = conn),
+                  error = function(e) { message("search failed: ", pattern, " : ", conditionMessage(e)); NULL })
+  if (!is.null(res) && nrow(res) > 0) mutate(res, query = pattern) else NULL
+}
+queries <- c(".*ExR3.*", ".*5-HTPLP.*", ".*FB6A.*")
+hits <- bind_rows(lapply(queries, find_by_name))
+print(names(hits))
+print(tibble::as_tibble(hits %>% select(any_of(c("query", "bodyid", "name", "type", "status", "pre", "post")))), n = 100)
+```
+
+## All neurons with output in the fan-shaped body (FB)
+
+This can take a minute. We summarise by type so you can pick which types are
+dorsal fan-shaped body (dFB) intrinsic.
+
+```{r fb}
+fb <- neuprint_find_neurons(input_ROIs = NULL, output_ROIs = "FB",
+                            all_segments = FALSE, conn = conn)
+print(names(fb))
+type_col <- intersect(c("bodytype", "type"), names(fb))[1]
+fb_types <- fb %>%
+  count(.data[[type_col]], name = "n_cells") %>%
+  rename(type = 1) %>%
+  arrange(type)
+print(tibble::as_tibble(fb_types), n = 300)
+```
+
+## Save
+
+```{r save}
+write.csv(hits, file.path(data_dir, "search_hits_ExR3_PLP_FB6A.csv"), row.names = FALSE)
+if (!is.null(known)) write.csv(known, file.path(data_dir, "known_neurons.csv"), row.names = FALSE)
+write.csv(fb_types, file.path(data_dir, "fb_output_types.csv"), row.names = FALSE)
+write.csv(fb %>% select(any_of(c("bodyid", "bodytype", "type", "name", "pre", "post"))),
+          file.path(data_dir, "fb_output_neurons.csv"), row.names = FALSE)
+list.files(data_dir)
+```
+
+## Summary to paste back
+
+```{r summary}
+cat("dataset:", Sys.getenv("neuprint_dataset"), "\n")
+cat("FB-output neurons:", nrow(fb), " types:", nrow(fb_types), "\n")
+if (!is.null(known)) print(known %>% select(any_of(c("label", "bodyid", "name", "type"))))
+print(tibble::as_tibble(hits %>% select(any_of(c("query", "bodyid", "name")))), n = 100)
+```

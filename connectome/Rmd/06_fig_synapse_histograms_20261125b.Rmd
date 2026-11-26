@@ -1,0 +1,145 @@
+---
+title: "06 Histograms: synapses from 23E10 and serotonergic neurons onto neuron types in the fan-shaped body"
+output: html_document
+---
+
+For each entry in `groups`, counts the synapses the neuron makes onto every partner type inside the
+fan-shaped body (FB), summed over all partner cells of the type. Counts are neuPrint's per-partner
+postsynaptic-site counts (connector-to-partner pairs) restricted to the FB; no normalisation.
+All partner types are counted; only the top `top_n` are drawn (full table saved as CSV).
+To add a neuron, add one entry to `groups`.
+
+```{r setup, message=FALSE}
+options(rgl.useNULL = FALSE)
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(neuprintr)
+  library(nat)
+  library(rgl)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "png", "ragg", "jsonlite")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("connectome")), error = function(e) getwd())
+data_dir <- file.path(root, "connectome", "data")
+fig_dir  <- file.path(root, "connectome", "figures", "readme")
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+
+conn <- neuprint_login(
+  server  = Sys.getenv("neuprint_server"),
+  token   = Sys.getenv("neuprint_token"),
+  dataset = Sys.getenv("neuprint_dataset")
+)
+cat("Dataset:", Sys.getenv("neuprint_dataset"), "\n")
+```
+
+## Settings
+
+```{r settings}
+side_choice     <- "auto"
+intrinsic_regex <- "^FB[0-9]"
+exclude_types   <- c("FB6A")
+cells_per_type  <- 4
+roi <- "FB"
+top_n <- 30
+groups <- list(
+  list(key = "23E10", short = "23E10 neurons (FB6A)", type = "FB6A", mode = "pooled"),
+  list(key = "ExR3",  short = "Serotonergic neuron ExR3", type = "ExR3", mode = "each")
+)
+col_intr <- "#4FAE63"; col_23e10 <- "#B8860B"; col_other <- "#9A9A9A"
+```
+
+## Helpers
+
+```{r helpers}
+find_cells <- function(pattern) {
+  res <- tryCatch(neuprint_search(pattern, conn = conn), error = function(e) NULL)
+  if (is.null(res) || nrow(res) == 0) return(NULL)
+  idc <- intersect(c("bodyid", "bodyId"), names(res))[1]
+  neuprint_get_meta(unique(res[[idc]]), conn = conn)
+}
+side_of <- function(name) ifelse(grepl("_L$", name), "L", ifelse(grepl("_R$", name), "R", NA_character_))
+
+roi_post <- function(s) {
+  if (is.na(s)) return(0)
+  ri <- tryCatch(jsonlite::fromJSON(s), error = function(e) NULL)
+  if (is.null(ri) || is.null(ri[[roi]]) || is.null(ri[[roi]][["post"]])) return(0)
+  ri[[roi]][["post"]]
+}
+
+partners_in_roi <- function(ids) {
+  q <- sprintf(paste0("MATCH (a:Neuron)-[c:ConnectsTo]->(b:Neuron) WHERE a.bodyId IN [%s] ",
+                      "RETURN a.bodyId, b.bodyId, b.type, c.weight, c.roiInfo"),
+               paste(sprintf("%.0f", ids), collapse = ","))
+  res <- neuprint_fetch_custom(cypher = q, conn = conn)
+  if (length(res$data) == 0) return(NULL)
+  d <- do.call(rbind, lapply(res$data, function(r)
+    as.data.frame(setNames(lapply(r, function(v) if (is.null(v)) NA else v), paste0('V', seq_along(r))), stringsAsFactors = FALSE)))
+  names(d) <- c("pre_id", "partner_id", "partner_type", "weight", "roiInfo")
+  d$w_roi <- vapply(d$roiInfo, roi_post, numeric(1))
+  d$roiInfo <- NULL
+  d$partner_type[is.na(d$partner_type)] <- "(no type)"
+  d
+}
+
+draw_hist <- function(tab, title, out) {
+  d <- tab %>% slice_head(n = top_n) %>%
+    mutate(lab = paste0(partner_type, " (", n_cells, ")"),
+           cat = factor(category, levels = c("FB intrinsic type", "23E10 (FB6A)", "Other type")))
+  d$lab <- factor(d$lab, levels = rev(d$lab))
+  p <- ggplot(d, aes(x = lab, y = synapses, fill = cat)) +
+    geom_col() +
+    coord_flip() +
+    scale_fill_manual(values = c("FB intrinsic type" = col_intr, "23E10 (FB6A)" = col_23e10, "Other type" = col_other),
+                      name = NULL, drop = FALSE) +
+    labs(title = title,
+         x = "Partner neuron type (number of partner cells in parentheses)",
+         y = "Synapses onto the partner type within the fan-shaped body (postsynaptic sites, summed over cells)") +
+    theme_minimal(base_family = "Arial", base_size = 11) +
+    theme(plot.title = element_text(face = "bold", size = 11), legend.position = "bottom",
+          panel.grid.major.y = element_blank())
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(out, p, width = 7.5, height = 0.22 * nrow(d) + 2.2, dpi = 300, device = dev)
+}
+```
+
+## Choose side (same rule as the figures: side with more FB intrinsic cells)
+
+```{r side}
+m <- find_cells(".*FB[0-9].*") %>% filter(grepl(intrinsic_regex, type), !type %in% exclude_types)
+tab <- table(side_of(m$name))
+print(tab)
+side <- if (side_choice %in% c("L", "R")) side_choice else names(tab)[which.max(tab)]
+side_word <- c(L = "left", R = "right")
+cat("side used for pooled groups:", side, "\n")
+```
+
+## Histograms
+
+```{r hist}
+for (g in groups) {
+  gc <- find_cells(paste0(".*", g$type, ".*")) %>% filter(type == g$type) %>% mutate(side = side_of(name))
+  jobs <- if (g$mode == "pooled") {
+    list(list(ids = gc$bodyid[gc$side == side], tag = g$key,
+              who = paste0(g$short, ", ", side_word[[side]], " side, ", sum(gc$side == side), " cells pooled")))
+  } else {
+    lapply(seq_len(nrow(gc)), function(i) list(ids = gc$bodyid[i], tag = paste0(g$key, "_", gc$side[i]),
+           who = paste0(g$short, ", ", side_word[[gc$side[i]]], " side (body ID ", sprintf("%.0f", gc$bodyid[i]), ")")))
+  }
+  for (j in jobs) {
+    d <- partners_in_roi(j$ids)
+    if (is.null(d)) next
+    tab <- d %>% filter(w_roi > 0) %>%
+      group_by(partner_type) %>%
+      summarise(synapses = sum(w_roi), n_cells = n_distinct(partner_id), .groups = "drop") %>%
+      mutate(category = case_when(partner_type == "FB6A" ~ "23E10 (FB6A)",
+                                  grepl(intrinsic_regex, partner_type) ~ "FB intrinsic type",
+                                  TRUE ~ "Other type")) %>%
+      arrange(desc(synapses))
+    write.csv(tab, file.path(data_dir, paste0("hist_", j$tag, "_partners_FB.csv")), row.names = FALSE)
+    cat(j$who, ": total FB synapses", sum(tab$synapses), "across", nrow(tab), "partner types\n")
+    draw_hist(tab, paste0("Outputs of ", j$who, " onto neuron types within the fan-shaped body"),
+              file.path(fig_dir, paste0("hist_", j$tag, ".png")))
+  }
+}
+```

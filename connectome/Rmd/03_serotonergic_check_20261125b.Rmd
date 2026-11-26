@@ -1,0 +1,98 @@
+---
+title: "03 Which serotonergic neurons reach the fan-shaped body?"
+output: html_document
+---
+
+Lists every hemibrain type with "5-HT" in its type or instance name, plus the types in
+`extra_types`, and counts their presynaptic (output) and postsynaptic (input) sites inside the
+fan-shaped body (FB). Add a type name to `extra_types` to include another neuron.
+
+```{r setup, message=FALSE}
+options(rgl.useNULL = FALSE)
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(neuprintr)
+  library(nat)
+  library(rgl)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "png", "ragg", "jsonlite")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("connectome")), error = function(e) getwd())
+data_dir <- file.path(root, "connectome", "data")
+fig_dir  <- file.path(root, "connectome", "figures", "readme")
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+
+conn <- neuprint_login(
+  server  = Sys.getenv("neuprint_server"),
+  token   = Sys.getenv("neuprint_token"),
+  dataset = Sys.getenv("neuprint_dataset")
+)
+cat("Dataset:", Sys.getenv("neuprint_dataset"), "\n")
+```
+
+## Settings
+
+```{r settings}
+extra_types <- c("ExR3")
+roi <- "FB"
+```
+
+## Query
+
+```{r query}
+cond <- paste0("n.type =~ '.*5-HT.*' OR n.instance =~ '.*5-HT.*'",
+               if (length(extra_types)) paste0(" OR n.type IN [", paste0("'", extra_types, "'", collapse = ","), "]"))
+q <- paste0("MATCH (n:Neuron) WHERE ", cond,
+            " RETURN n.bodyId, n.type, n.instance, n.pre, n.post, n.roiInfo")
+res <- neuprint_fetch_custom(cypher = q, conn = conn)
+rows <- res$data
+stopifnot(length(rows) > 0)
+cells <- do.call(rbind, lapply(rows, function(r)
+  as.data.frame(setNames(lapply(r, function(v) if (is.null(v)) NA else v), paste0('V', seq_along(r))), stringsAsFactors = FALSE)))
+names(cells) <- c("bodyid", "type", "instance", "pre_total", "post_total", "roiInfo")
+
+roi_count <- function(s, what) {
+  if (is.na(s)) return(0)
+  ri <- tryCatch(jsonlite::fromJSON(s), error = function(e) NULL)
+  if (is.null(ri) || is.null(ri[[roi]]) || is.null(ri[[roi]][[what]])) return(0)
+  ri[[roi]][[what]]
+}
+cells$fb_pre  <- vapply(cells$roiInfo, roi_count, numeric(1), what = "pre")
+cells$fb_post <- vapply(cells$roiInfo, roi_count, numeric(1), what = "post")
+cells$side <- ifelse(grepl("_L", cells$instance), "L", ifelse(grepl("_R", cells$instance), "R", NA))
+cells$roiInfo <- NULL
+cells$type[is.na(cells$type)] <- "(no type)"
+write.csv(cells, file.path(data_dir, "serotonergic_cells_FB_counts.csv"), row.names = FALSE)
+```
+
+## Result: serotonergic types and their FB synapses
+
+fb_pre = presynaptic sites (outputs) in the FB. fb_post = postsynaptic sites (inputs) in the FB.
+
+```{r summary}
+summ <- cells %>%
+  group_by(type) %>%
+  summarise(cells = n(),
+            cells_with_FB_output = sum(fb_pre > 0),
+            FB_outputs = sum(fb_pre),
+            FB_inputs = sum(fb_post),
+            outputs_everywhere = sum(pre_total),
+            .groups = "drop") %>%
+  arrange(desc(FB_outputs))
+write.csv(summ, file.path(data_dir, "serotonergic_types_FB_summary.csv"), row.names = FALSE)
+print(tibble::as_tibble(summ), n = 100)
+
+md <- c("| Type | Cells | Cells with FB outputs | FB output sites | FB input sites |",
+        "|---|---|---|---|---|",
+        paste0("| ", summ$type, " | ", summ$cells, " | ", summ$cells_with_FB_output, " | ",
+               summ$FB_outputs, " | ", summ$FB_inputs, " |"))
+writeLines(md, file.path(data_dir, "serotonergic_types_FB_summary.md"))
+cat(md, sep = "\n")
+```
+
+## Per cell
+
+```{r percell}
+print(tibble::as_tibble(cells %>% arrange(type, side)), n = 200)
+```

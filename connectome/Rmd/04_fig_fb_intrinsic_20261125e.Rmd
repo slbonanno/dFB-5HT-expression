@@ -1,0 +1,179 @@
+---
+title: "04 Figure: fan-shaped body intrinsic neuron types"
+output: html_document
+---
+
+Fan-shaped body (FB) outline plus one skeleton per FB-intrinsic type (all layers, FB1 to FB9,
+excluding FB6A which is 23E10), each type in its own shade of green. Side with more cells is used.
+
+```{r setup, message=FALSE}
+options(rgl.useNULL = FALSE)
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(neuprintr)
+  library(nat)
+  library(rgl)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "png", "ragg", "jsonlite")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("connectome")), error = function(e) getwd())
+data_dir <- file.path(root, "connectome", "data")
+fig_dir  <- file.path(root, "connectome", "figures", "readme")
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+
+conn <- neuprint_login(
+  server  = Sys.getenv("neuprint_server"),
+  token   = Sys.getenv("neuprint_token"),
+  dataset = Sys.getenv("neuprint_dataset")
+)
+cat("Dataset:", Sys.getenv("neuprint_dataset"), "\n")
+```
+
+## Settings
+
+```{r settings}
+side_choice     <- "auto"
+cells_per_type  <- 1
+intrinsic_regex <- "^FB[0-9]"
+exclude_types   <- c("FB6A")
+greens          <- c("#E3F5CF", "#A6DB93", "#4FAE63", "#1E7A45")
+fig_w <- 600L
+fig_h <- 400L
+view_matrix <- structure(c(0.985064148902893, 0.164582148194313,
+                           0.05061025172472, 0, 0.00997132062911987, -0.347956597805023,
+                           0.93745756149292, 0, 0.171898916363716, -0.922951519489288, -0.344400823116302,
+                           0, 0, 0, 0, 1), .Dim = c(4L, 4L))
+view_zoom <- 0.746215641498566
+```
+
+## Helpers
+
+```{r helpers}
+find_cells <- function(pattern) {
+  res <- tryCatch(neuprint_search(pattern, conn = conn), error = function(e) NULL)
+  if (is.null(res) || nrow(res) == 0) return(NULL)
+  idc <- intersect(c("bodyid", "bodyId"), names(res))[1]
+  neuprint_get_meta(unique(res[[idc]]), conn = conn)
+}
+
+side_of <- function(name) ifelse(grepl("_L$", name), "L", ifelse(grepl("_R$", name), "R", NA_character_))
+
+pick_side <- function(m) {
+  tab <- table(side_of(m$name))
+  cat("FB intrinsic cells per side:\n"); print(tab)
+  if (side_choice %in% c("L", "R")) side_choice else names(tab)[which.max(tab)]
+}
+
+get_pre <- function(ids, roi = NULL) {
+  s <- tryCatch(
+    if (is.null(roi)) neuprint_get_synapses(bodyids = ids) else neuprint_get_synapses(bodyids = ids, roi = roi),
+    error = function(e) NULL)
+  if (is.null(s)) return(data.frame(x = numeric(0), y = numeric(0), z = numeric(0)))
+  s[s$prepost == 0, c("x", "y", "z")]
+}
+
+select_fb_intrinsic <- function() {
+  m <- find_cells(".*FB[0-9].*")
+  m <- m %>% filter(grepl(intrinsic_regex, type), !type %in% exclude_types)
+  side <- pick_side(m)
+  m <- m %>% filter(side_of(name) == side) %>%
+    mutate(size = pre + post, layer = as.integer(sub("^FB([0-9]).*", "\\1", type)))
+  type_n <- m %>% group_by(layer, type) %>%
+    summarise(n_cells = n(), type_size = sum(size), .groups = "drop")
+  best <- type_n %>% group_by(layer) %>% arrange(desc(n_cells), desc(type_size)) %>% slice_head(n = 1) %>% ungroup()
+  cells <- m %>% semi_join(best, by = c("layer", "type")) %>%
+    arrange(layer, desc(size)) %>% group_by(layer) %>% slice_head(n = 1) %>% ungroup()
+  list(cells = cells, side = side)
+}
+
+render_scene <- function(layers, raw) {
+  nopen3d(userMatrix = view_matrix, zoom = view_zoom,
+          windowRect = c(20L, 65L, 20L + fig_w, 65L + fig_h))
+  plot3d(fb_mesh, add = TRUE, alpha = 0.1, col = "grey90")
+  for (l in layers) {
+    if (l$kind == "neurons") plot3d(l$obj, add = TRUE, WithConnectors = FALSE, col = l$col, lwd = l$lwd)
+    if (l$kind == "dots")    plot3d(l$obj, add = TRUE, size = l$size, col = l$col)
+  }
+  snapshot3d(raw, fmt = "png")
+  close3d()
+}
+
+make_label <- function(raw, out, title, items) {
+  img <- png::readPNG(raw)
+  img_h <- 6.4 * fig_h / fig_w
+  need <- 0
+  for (it in items) {
+    nl <- length(strwrap(it$lab, 46))
+    need <- need + (if (it$type == "point") 0.3 * nl + 0.3 else 0.35 + 0.3 * nl + 0.3)
+  }
+  H <- max(0.9 + img_h, 1.5 + need)
+  y <- H - 1.2
+  pts <- NULL; rects <- NULL; txt <- NULL
+  for (it in items) {
+    lines <- strwrap(it$lab, 46)
+    wrapped <- paste(lines, collapse = "\n")
+    nl <- length(lines)
+    if (it$type == "point") {
+      pts <- rbind(pts, data.frame(x = 6.8, y = y - 0.12, col = it$col))
+      txt <- rbind(txt, data.frame(x = 7.0, y = y, lab = wrapped))
+      y <- y - (0.3 * nl + 0.3)
+    } else {
+      k <- length(it$cols)
+      w <- if (k == 1) 0.3 else 3.1 / k
+      rects <- rbind(rects, data.frame(xmin = 6.75 + (seq_len(k) - 1) * w, xmax = 6.75 + seq_len(k) * w,
+                                       ymin = y - 0.25, ymax = y, col = it$cols))
+      txt <- rbind(txt, data.frame(x = 6.75, y = y - 0.35, lab = wrapped))
+      y <- y - 0.35 - (0.3 * nl + 0.3)
+    }
+  }
+  p <- ggplot() +
+    annotation_custom(grid::rasterGrob(img, interpolate = TRUE),
+                      xmin = 0, xmax = 6.4, ymin = H - 0.9 - img_h, ymax = H - 0.9) +
+    annotate("text", x = 0.1, y = H - 0.1, hjust = 0, vjust = 1, family = "Arial",
+             fontface = "bold", size = 3.6, lineheight = 1.0,
+             label = paste(strwrap(title, 90), collapse = "\n")) +
+    geom_rect(data = rects, aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax, fill = col)) +
+    geom_point(data = pts, aes(x = x, y = y, colour = col), size = 4) +
+    geom_text(data = txt, aes(x = x, y = y, label = lab), hjust = 0, vjust = 1,
+              family = "Arial", size = 2.6, lineheight = 0.95) +
+    scale_fill_identity() + scale_colour_identity() +
+    coord_fixed(xlim = c(0, 10), ylim = c(0, H), expand = FALSE) +
+    theme_void() + theme(plot.background = element_rect(fill = "white", colour = NA))
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(out, p, width = 8, height = 0.8 * H, dpi = 300, device = dev)
+}
+```
+
+## Cells
+
+```{r cells}
+sel <- select_fb_intrinsic()
+cells <- sel$cells
+side <- sel$side
+types <- unique(cells$type)
+type_cols <- setNames(colorRampPalette(greens)(length(types)), types)
+cat("side:", side, " types:", length(types), " cells:", nrow(cells), "\n")
+write.csv(cells %>% select(bodyid, name, type, pre, post),
+          file.path(data_dir, "fb_intrinsic_cells_plotted.csv"), row.names = FALSE)
+```
+
+## Render and label
+
+```{r figure}
+fb_mesh <- neuprint_ROI_mesh(roi = "FB", conn = conn)
+n_fb <- neuprint_read_neurons(cells$bodyid, conn = conn)
+side_word <- c(L = "left", R = "right")[[side]]
+
+raw <- tempfile(fileext = ".png")
+render_scene(list(list(kind = "neurons", obj = n_fb[as.character(cells$bodyid)],
+                       col = unname(type_cols[cells$type]), lwd = 1)), raw)
+items <- list(
+  list(type = "strip", cols = unname(type_cols),
+       lab = paste0("Fan-shaped body intrinsic neurons, one representative cell for each of layers 1 to 9 (", paste0("layer ", cells$layer, ": ", cells$type, collapse = "; "), "), ", side_word, " side; each layer has its own shade of green")),
+  list(type = "point", col = "grey60", lab = "Fan-shaped body outline"))
+out <- file.path(fig_dir, "fig01_FB_intrinsic_types.png")
+make_label(raw, out, paste0("Drosophila hemibrain v1.2.1: fan-shaped body intrinsic neuron types (", side_word, " side)"), items)
+unlink(raw)
+cat("wrote", out, "\n")
+```

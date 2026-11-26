@@ -1,0 +1,270 @@
+---
+title: "02 Circuit figure sets: dFB types, 23E10 and serotonergic neurons"
+output: html_document
+---
+
+Makes labelled PNGs only (raw snapshots go to a temp folder and are deleted).
+
+- Set A: all dFB types (one cell per type), 5 variants, plus a presynaptic-sites
+  version of each variant that has a serotonergic neuron.
+- Set B: the same variants, one dFB type at a time (all right-side cells of that type).
+
+Draw order is always: fan-shaped body outline, dFB, 23E10, serotonergic neuron,
+presynaptic dots last. An rgl window opens and closes for every snapshot, so
+leave it uncovered while this runs.
+
+```{r setup, message=FALSE}
+options(rgl.useNULL = FALSE)
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(neuprintr)
+  library(nat)
+  library(rgl)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "png")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("connectome")), error = function(e) getwd())
+data_dir <- file.path(root, "connectome", "data")
+fig_dir  <- file.path(root, "connectome", "figures")
+dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+
+conn <- neuprint_login(
+  server  = Sys.getenv("neuprint_server"),
+  token   = Sys.getenv("neuprint_token"),
+  dataset = Sys.getenv("neuprint_dataset")
+)
+```
+
+## Settings
+
+```{r settings}
+test_mode <- TRUE
+test_mode_n_types <- 2
+
+fig_w <- 600L
+fig_h <- 400L
+
+dfb_side <- "_R"
+dfb_cells_per_type_A <- 1
+
+id_exr3_left    <- 919763043
+id_plp_right    <- 1324365879
+ids_23e10_right <- c(5813055834, 5813061495, 946308203)
+
+col_exr3  <- "#8B008B"
+col_plp   <- "#FF7FFF"
+col_23e10 <- "#B8860B"
+col_pale_green <- "#D5EFC2"
+graded_light   <- c("#D6F0BE", "#A6DB93", "#6DBE75")
+
+view_matrix <- structure(c(0.985064148902893, 0.164582148194313,
+                           0.05061025172472, 0, 0.00997132062911987, -0.347956597805023,
+                           0.93745756149292, 0, 0.171898916363716, -0.922951519489288, -0.344400823116302,
+                           0, 0, 0, 0, 1), .Dim = c(4L, 4L))
+view_zoom <- 0.746215641498566
+```
+
+## dFB cells (types FB6 and FB7, excluding FB6A which is 23E10)
+
+```{r dfb}
+fb_types <- read.csv(file.path(data_dir, "fb_output_types.csv"))
+fb_cells <- read.csv(file.path(data_dir, "fb_output_neurons.csv"))
+type_col <- intersect(c("bodytype", "type"), names(fb_cells))[1]
+
+dfb_types_all <- sort(fb_types$type[grepl("^FB[67]", fb_types$type) & fb_types$type != "FB6A"])
+ids_all <- fb_cells$bodyid[fb_cells[[type_col]] %in% dfb_types_all]
+meta <- neuprint_get_meta(ids_all, conn = conn)
+
+dfb_right <- meta %>%
+  filter(grepl(paste0(dfb_side, "$"), name)) %>%
+  mutate(size = pre + post) %>%
+  arrange(type, desc(size))
+
+dfb_types <- sort(unique(dfb_right$type))
+type_colors <- setNames(colorRampPalette(graded_light)(length(dfb_types)), dfb_types)
+
+dfb_A <- dfb_right %>% group_by(type) %>% slice_head(n = dfb_cells_per_type_A) %>% ungroup()
+
+cat("dFB types with right-side cells:", length(dfb_types), "\n")
+cat("right-side dFB cells:", nrow(dfb_right), "  set A cells:", nrow(dfb_A), "\n")
+write.csv(dfb_right %>% select(bodyid, name, type, pre, post),
+          file.path(data_dir, "dfb_right_cells.csv"), row.names = FALSE)
+```
+
+## Load meshes, skeletons and presynaptic sites
+
+```{r load}
+fb_mesh <- neuprint_ROI_mesh(roi = "FB", conn = conn)
+
+n_all   <- neuprint_read_neurons(dfb_right$bodyid, conn = conn)
+n_exr3  <- neuprint_read_neurons(id_exr3_left, conn = conn)
+n_plp   <- neuprint_read_neurons(id_plp_right, conn = conn)
+n_23e10 <- neuprint_read_neurons(ids_23e10_right, conn = conn)
+
+get_pre <- function(ids, roi = NULL) {
+  s <- tryCatch(
+    if (is.null(roi)) neuprint_get_synapses(bodyids = ids) else neuprint_get_synapses(bodyids = ids, roi = roi),
+    error = function(e) NULL)
+  if (is.null(s)) return(data.frame(x = numeric(0), y = numeric(0), z = numeric(0)))
+  s[s$prepost == 0, c("x", "y", "z")]
+}
+pre_exr3 <- get_pre(id_exr3_left, "FB")
+pre_plp  <- get_pre(id_plp_right, NULL)
+pre_plp_fb <- get_pre(id_plp_right, "FB")
+cat("presynaptic sites: ExR3 in FB", nrow(pre_exr3), "; PLP all", nrow(pre_plp),
+    "; PLP in FB", nrow(pre_plp_fb), "\n")
+
+five_ht <- list(
+  PLP = list(neuron = n_plp, col = col_plp, pre = pre_plp, name = "5-HTPLP01",
+             legend = "Serotonergic neuron 5-HTPLP01, right (body ID 1324365879)",
+             dot_legend = "Black dots: all presynaptic sites of 5-HTPLP01 (none lie in the fan-shaped body)"),
+  ExR3 = list(neuron = n_exr3, col = col_exr3, pre = pre_exr3, name = "ExR3",
+              legend = "Serotonergic neuron ExR3, left (body ID 919763043)",
+              dot_legend = "Black dots: presynaptic sites of ExR3 in the fan-shaped body")
+)
+```
+
+## Functions
+
+```{r functions}
+render_scene <- function(dfb_ids, dfb_cols_vec, e23, ht, dots, raw) {
+  nopen3d(userMatrix = view_matrix, zoom = view_zoom,
+          windowRect = c(20L, 65L, 20L + fig_w, 65L + fig_h))
+  plot3d(fb_mesh, add = TRUE, alpha = 0.1, col = "grey90")
+  plot3d(n_all[as.character(dfb_ids)], add = TRUE, WithConnectors = FALSE, col = dfb_cols_vec, lwd = 1)
+  if (e23) plot3d(n_23e10, add = TRUE, WithConnectors = FALSE, col = col_23e10, lwd = 1.5)
+  if (!is.na(ht)) plot3d(five_ht[[ht]]$neuron, add = TRUE, WithConnectors = FALSE,
+                         col = five_ht[[ht]]$col, lwd = 1.5)
+  if (dots && !is.na(ht) && nrow(five_ht[[ht]]$pre) > 0)
+    plot3d(five_ht[[ht]]$pre, add = TRUE, size = 3, col = "black")
+  snapshot3d(raw, fmt = "png")
+  close3d()
+}
+
+make_label <- function(raw, out, title, items) {
+  img <- png::readPNG(raw)
+  img_h <- 6.4 * fig_h / fig_w
+  H <- 0.9 + img_h
+  y <- H - 1.2
+  pts <- NULL; rects <- NULL; txt <- NULL
+  for (it in items) {
+    lines <- strwrap(it$lab, 46)
+    wrapped <- paste(lines, collapse = "\n")
+    nl <- length(lines)
+    if (it$type == "point") {
+      pts <- rbind(pts, data.frame(x = 6.8, y = y - 0.12, col = it$col))
+      txt <- rbind(txt, data.frame(x = 7.0, y = y, lab = wrapped))
+      y <- y - (0.3 * nl + 0.3)
+    } else {
+      k <- length(it$cols)
+      w <- if (k == 1) 0.3 else 3.1 / k
+      rects <- rbind(rects, data.frame(xmin = 6.75 + (seq_len(k) - 1) * w, xmax = 6.75 + seq_len(k) * w,
+                                       ymin = y - 0.25, ymax = y, col = it$cols))
+      txt <- rbind(txt, data.frame(x = 6.75, y = y - 0.35, lab = wrapped))
+      y <- y - 0.35 - (0.3 * nl + 0.3)
+    }
+  }
+  p <- ggplot() +
+    annotation_custom(grid::rasterGrob(img, interpolate = TRUE),
+                      xmin = 0, xmax = 6.4, ymin = 0.3, ymax = 0.3 + img_h) +
+    annotate("text", x = 0.1, y = H - 0.1, hjust = 0, vjust = 1, family = "Arial",
+             fontface = "bold", size = 3.6, lineheight = 1.0,
+             label = paste(strwrap(title, 90), collapse = "\n")) +
+    geom_rect(data = rects, aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax, fill = col)) +
+    geom_point(data = pts, aes(x = x, y = y, colour = col), size = 4) +
+    geom_text(data = txt, aes(x = x, y = y, label = lab), hjust = 0, vjust = 1,
+              family = "Arial", size = 2.6, lineheight = 0.95) +
+    scale_fill_identity() + scale_colour_identity() +
+    coord_fixed(xlim = c(0, 10), ylim = c(0, H), expand = FALSE) +
+    theme_void() + theme(plot.background = element_rect(fill = "white", colour = NA))
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(out, p, width = 8, height = 0.8 * H, dpi = 300, device = dev)
+}
+
+make_figure <- function(outdir, prefix, vid, dfb_ids, dfb_cols_vec, strip_cols,
+                        dfb_lab, dfb_title, dfb_mode, e23, ht, dots, set_name, dfb_type) {
+  dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
+  tag <- paste(c(if (dfb_mode == "graded") "dFB-graded-green" else "dFB-pale-green",
+                 if (e23) "23E10", if (!is.na(ht)) ht), collapse = "_")
+  out <- file.path(outdir, paste0(prefix, vid, "_", tag, if (dots) "_5HT-presynapses", ".png"))
+  raw <- tempfile(fileext = ".png")
+  render_scene(dfb_ids, dfb_cols_vec, e23, ht, dots, raw)
+  items <- list(list(type = "strip", cols = strip_cols, lab = dfb_lab))
+  if (e23) items <- c(items, list(list(type = "point", col = col_23e10,
+                                       lab = "23E10 neurons: type FB6A, 3 cells, right")))
+  if (!is.na(ht)) items <- c(items, list(list(type = "point", col = five_ht[[ht]]$col, lab = five_ht[[ht]]$legend)))
+  if (dots && !is.na(ht)) items <- c(items, list(list(type = "point", col = "black", lab = five_ht[[ht]]$dot_legend)))
+  items <- c(items, list(list(type = "point", col = "grey60", lab = "Fan-shaped body outline")))
+  title <- paste0("Drosophila hemibrain v1.2.1: ", dfb_title,
+                  if (e23) ", 23E10 neurons (FB6A)",
+                  if (!is.na(ht)) paste0(", serotonergic neuron ", five_ht[[ht]]$name),
+                  if (dots && !is.na(ht)) " and its presynaptic sites")
+  make_label(raw, out, title, items)
+  unlink(raw)
+  data.frame(file = out, set = set_name, variant = vid, dfb_type = dfb_type, dfb_colors = dfb_mode,
+             with_23e10 = e23, serotonergic = ht, presynaptic_dots = dots)
+}
+
+variants <- list(
+  list(id = "1", dfb = "graded", e23 = FALSE, ht = "PLP"),
+  list(id = "2", dfb = "graded", e23 = FALSE, ht = "ExR3"),
+  list(id = "3", dfb = "pale",   e23 = TRUE,  ht = NA_character_),
+  list(id = "4", dfb = "pale",   e23 = TRUE,  ht = "PLP"),
+  list(id = "5", dfb = "pale",   e23 = TRUE,  ht = "ExR3")
+)
+```
+
+## Set A: all dFB types
+
+```{r set_a}
+manifest <- list()
+outdir_A <- file.path(fig_dir, "set_A_all_dFB_types")
+ids_A <- dfb_A$bodyid
+for (v in variants) {
+  for (dots in c(FALSE, TRUE)) {
+    if (dots && is.na(v$ht)) next
+    cols_vec <- if (v$dfb == "graded") unname(type_colors[dfb_A$type]) else rep(col_pale_green, length(ids_A))
+    strip <- if (v$dfb == "graded") unname(type_colors[sort(unique(dfb_A$type))]) else col_pale_green
+    lab <- if (v$dfb == "graded") {
+      paste0("Dorsal fan-shaped body (FB layers 6-7) types, right, one cell per type; shade = type (",
+             min(dfb_A$type), " to ", max(dfb_A$type), ")")
+    } else "Dorsal fan-shaped body (FB layers 6-7) types, right, one cell per type"
+    manifest[[length(manifest) + 1]] <- make_figure(
+      outdir_A, "A", v$id, ids_A, cols_vec, strip, lab,
+      "dorsal fan-shaped body (FB layers 6-7) types", v$dfb, v$e23, v$ht, dots, "A", "all")
+    message("done set A variant ", v$id, if (dots) " (presynaptic sites)")
+  }
+}
+```
+
+## Set B: one dFB type at a time
+
+```{r set_b}
+types_B <- if (test_mode) head(dfb_types, test_mode_n_types) else dfb_types
+cat("Set B types:", paste(types_B, collapse = ", "), "\n")
+for (ty in types_B) {
+  ids_B <- dfb_right$bodyid[dfb_right$type == ty]
+  outdir_B <- file.path(fig_dir, "set_B_single_dFB_type", ty)
+  for (v in variants) {
+    for (dots in c(FALSE, TRUE)) {
+      if (dots && is.na(v$ht)) next
+      col1 <- if (v$dfb == "graded") unname(type_colors[ty]) else col_pale_green
+      lab <- paste0("Dorsal fan-shaped body type ", ty, ", right (", length(ids_B), " cell",
+                    if (length(ids_B) > 1) "s", ")")
+      manifest[[length(manifest) + 1]] <- make_figure(
+        outdir_B, paste0(ty, "_B"), v$id, ids_B, rep(col1, length(ids_B)), col1, lab,
+        paste0("dorsal fan-shaped body type ", ty), v$dfb, v$e23, v$ht, dots, "B", ty)
+    }
+  }
+  message("done set B type ", ty)
+}
+```
+
+## Manifest
+
+```{r manifest}
+man <- bind_rows(manifest)
+write.csv(man, file.path(data_dir, "figure_manifest.csv"), row.names = FALSE)
+cat("figures written:", nrow(man), "\n")
+print(table(man$set))
+```
