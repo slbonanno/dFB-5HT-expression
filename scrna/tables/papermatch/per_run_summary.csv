@@ -1,0 +1,11 @@
+"run","sorted","condition","cells_raw","cells_after_QC","dFBN_cells","R23E10_neurons","pct_cells_with_EGFP_reads"
+"SRR28053840","EGFP+","Sleep-deprived",106,86,1,2,10.5
+"SRR28053842","EGFP+","Rested",123,109,4,4,13.8
+"SRR28053843","EGFP-","Sleep-deprived",510,83,0,0,2.4
+"SRR28053844","EGFP+","Sleep-deprived",232,118,9,7,15.3
+"SRR28053845","EGFP-","Rested",7892,7467,0,2,3.8
+"SRR28053846","EGFP+","Rested",1107,585,53,81,37.8
+"SRR28053847","EGFP-","Sleep-deprived",2845,2511,0,0,6.1
+"SRR28053848","EGFP+","Sleep-deprived",446,331,37,40,23.9
+"SRR28053849","EGFP-","Rested",2003,2,0,0,0
+"SRR28053850","EGFP+","Rested",172,93,9,11,23.7
