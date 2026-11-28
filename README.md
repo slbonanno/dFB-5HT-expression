@@ -100,7 +100,7 @@ Reads were aligned with **STARsolo** (STAR 2.7.11b), not Cell Ranger, because Ce
 
 ### Clustering all cells (Seurat)
 
-Seurat v5, following the paper's settings: 800 to 10,000 UMIs and 200 to 5,000 genes per cell; genes detected in fewer than 3 cells removed (the 5-HT and octopamine receptors, the paper's dFB marker genes and EGFP were kept so they can be plotted); log-normalisation (scale factor 10,000); 10,000 variable features; replicate batch regressed; 50 principal components; shared-nearest-neighbour clustering at resolution 0.2; UMAP on 50 dimensions. No mitochondrial filter is applied, because the paper's Methods give none. This gives 11,385 cells in 27 clusters (0 to 26). About 11.6% of the cells come from EGFP-positive runs.
+Seurat v5, following the paper's settings: 800 to 10,000 UMIs and 200 to 5,000 genes per cell; genes detected in fewer than 3 cells removed (the 5-HT and octopamine receptors, the paper's dFB marker genes and EGFP were kept so they can be plotted); log-normalisation (scale factor 10,000); 10,000 variable features; replicate batch regressed; 50 principal components; shared-nearest-neighbour clustering at resolution 0.2; UMAP on 50 dimensions. No mitochondrial filter is applied, because the paper's Methods give none, though it is likely a standard cutoff of \_\_\_ was used. I don't think it's likely that refraining from implementing this would change the results of this analysis, but this is noted. This gives 11,385 cells in 27 clusters (0 to 26). About 11.6% of the cells come from EGFP-positive runs.
 
 <p><img src="scrna/figures/papermatch/umap_clusters.png" width="32%"> <img src="scrna/figures/papermatch/umap_EGFP_positive_runs.png" width="32%"> <img src="scrna/figures/papermatch/umap_condition.png" width="32%"></p>
 <p><img src="scrna/figures/papermatch/umap_batch.png" width="32%"> <img src="scrna/figures/papermatch/umap_EGFP_expression.png" width="32%"> <img src="scrna/figures/papermatch/umap_UMIs_per_cell.png" width="32%"></p>
@@ -126,15 +126,17 @@ We did the same:
 1. Neurons: cells with elav and nSyb detected.
 2. Glutamatergic neurons: VGlut above 2, which gives 2,286 cells.
 3. R23E10 neurons: neurons with AstA-R1 detected and EGFP above 2, which gives 147 cells (261 if the EGFP cutoff is relaxed to above 0). Our stand-in EGFP contig detects the transgene less well than the paper's, so this rule is stricter in practice.
-4. Re-cluster the glutamatergic neurons with 150 variable features, 30 principal components and resolution 0.2 (the only resolution the paper states). The dFB cluster is the sub-cluster holding the most R23E10 neurons: sub-cluster 5, with 113 cells, 85 of them R23E10 neurons (75%). Run membership is not used.
+4. Re-cluster the glutamatergic neurons with 150 variable features, 30 principal components and resolution 0.2 (the only resolution the paper states). The dFB cluster is the sub-cluster holding the most R23E10 neurons: sub-cluster 5, with 113 cells, 85 of them R23E10 neurons (75%). Run membership and 5-HT2B are not used.
 
 The cluster is stable: it has the same 113 cells at resolutions 0.2, 0.3 and 0.5, and at 0.8 and 1.0 it narrows to 71 cells, 62 of them R23E10 neurons (87%).
 
 <img src="scrna/figures/papermatch/hist_cutoffs_VGlut_EGFP.png" width="60%">
 
-<p><img src="scrna/figures/papermatch/umap_glutamatergic_subclusters.png" width="32%"> <img src="scrna/figures/papermatch/umap_glutamatergic_R23E10_neurons.png" width="32%"> <img src="scrna/figures/papermatch/dotplot_paper_dFBN_markers_glutamatergic_subclusters.png" width="32%"></p>
+<p><img src="scrna/figures/papermatch/umap_glutamatergic_subclusters.png" width="40%"> <img src="scrna/figures/papermatch/umap_glutamatergic_R23E10_neurons.png" width="40%"></p>
 
-*Left: VGlut-positive neurons re-clustered. Middle: R23E10 neurons (orange) among them. Right: the paper's dFBN markers, plus AstA-R1, CG44153, Eip93F and EGFP, across the sub-clusters.*
+<img src="scrna/figures/papermatch/dotplot_paper_dFBN_markers_glutamatergic_subclusters_boxed.png" width="55%">
+
+*Top left: VGlut-positive neurons re-clustered. Top right: R23E10 neurons (orange) among them. Below: the paper's dFBN markers, plus AstA-R1, CG44153, Eip93F and EGFP, across the sub-clusters; red boxes mark sub-clusters 5 (the dFB cluster used below) and 2.*
 
 Percent of cells with each gene detected, dFB cluster against all other cells:
 
@@ -149,7 +151,7 @@ Percent of cells with each gene detected, dFB cluster against all other cells:
 | Dop1R2 | 23.0% | 16.8% |
 | cv-c (crossveinless-c) | 0.0% | 3.9% |
 
-The EGFP and AstA-R1 values are partly built in, since those genes were used to pick the cluster. 5-HT2B was not used and is enriched anyway. AstA is in a subset of the cluster, as the paper describes. cv-c is not detected, and Dop1R2 is only weakly higher; see the flags.
+The EGFP and AstA-R1 values are partly built in, since those genes were used to pick the cluster. 5-HT2B was not used to pick our cluster; we tested it afterwards. The paper, however, lists 5-HT2B among the known markers that define its own dFBN cluster (Fig. 1b; it is a known dFBN receptor, Qian et al. 2017). So 5-HT2B enrichment here is a positive control that our cluster matches the paper's, not a new finding. The new information is the other receptors (5-HT7 enriched; 5-HT2A, 5-HT1A and 5-HT1B not). AstA is in a subset of the cluster, as the paper describes. cv-c is not detected, and Dop1R2 is only weakly higher; see the flags.
 
 In the all-cell clustering the 113 dFB cells fall in two clusters: 66 in cluster 19 and 47 in cluster 1. Those two numbers match the split by condition exactly (66 rested, 47 sleep-deprived), which may reflect the sleep-deprivation transcriptional response the paper describes. We have not tested this.
 
@@ -184,24 +186,13 @@ Wilcoxon rank-sum tests, dFB cluster against all other cells (`scrna/tables/pape
 - EGFP reads are found in 10 to 38% of cells in the EGFP-positive runs overall (0 to 6% in EGFP-negative runs) and in 95% of the dFB cluster; the transgene contig is a stand-in (see above).
 - Runs SRR28053840, 842, 843 and 844 have poor mapping (44 to 66% unique reads). Many barcodes in runs 843, 846 and 849 fall below the 800-UMI filter (849 keeps 2 of 2,003).
 
-The confocal image below shows 5-HT2A staining in the FB. In this dataset 5-HT2A is not enriched in the dFB cluster, so the 5-HT2A-positive cells in the image are probably a different FB population, for example ventral FB neurons. That has not been tested; other glutamatergic sub-clusters could be checked for 5-HT2A.
+### Future work: if a sound rationale emerges, the analysis can be continued
 
-<img src="2024-05-21_5HT2A-K-smV5.png" width="50%">
-
-*Published confocal image of 5-HT2A from the Krantz Lab (file `2024-05-21_5HT2A-K-smV5.png`).* <!-- TODO: add genotype, tissue and imaging details -->
-
-### Future work
-
-The cell types in the rest of the dataset are still unnamed. The dFB neurons are now defined as in the paper, without using 5-HT2B, which avoids the concern that pulling them out by a receptor would be circular.
-
-Next steps:
 - Name the clusters using published fly brain atlas markers.
+- Check glutamatergic sub-cluster 2, which is also high for cv-c, Dop1R2, AstA-R1, EGFP and Eip93F (see the marker dotplot), to see whether it is part of the dFBN population, and what its 5-HT receptor profile is.
 - Add the two large EGFP-negative replicate-3 runs (SRR28053839 and SRR28053841), which would need a pipeline fix for their read layout.
 - Inspect the alignments to the `EGFP_p10` contig and test a different transgene reference; add the GAL4 contig.
 - Compare rested and sleep-deprived dFB neurons (66 versus 47 cells), with batch as a covariate.
-- Check where 5-HT2A is expressed among other glutamatergic and FB-related clusters.
-
-### If a sound rationale emerges, the analysis can be continued.
 
 ### Flags: differences from the paper and open checks
 
@@ -209,12 +200,14 @@ Checked against the full text of Sarnataro et al. (Methods, Fig. 1, Extended Dat
 
 - **cv-c is not detected in the dFB cluster** (0%, against 3.9% elsewhere), though the paper lists crossveinless-c as a dFBN marker. The gene symbol may not match our annotation (FlyBase r6.22), or the gene may be too lowly expressed; not yet checked.
 - **Dop1R2 is only weakly higher** in the dFB cluster (23% against 17%), though the paper lists it as a marker.
-- **EGFP rule:** the paper's Methods say R23E10 neurons expressed elav and nSyb plus AstA-R1 and EGFP "at a level >2", and list the cutoffs for VAChT, VGlut, Gad1 and EGFP as chosen to bisect bimodal distributions. We applied the cutoff of 2 to VGlut and EGFP only, and required elav, nSyb and AstA-R1 to be detected. This reading is not certain.
+- **EGFP rule:** the paper's Methods say R23E10 neurons expressed elav and nSyb plus AstA-R1 and EGFP "at a level >2", and list the cutoffs for VAChT, VGlut, Gad1 and EGFP as chosen to bisect bimodal distributions. We applied the cutoff of 2 to VGlut and EGFP only, and required elav, nSyb and AstA-R1 to be detected. There are likely further details about the authors' filtering that we were not able to recapitulate using the details explicit in the manuscript.
 - **Cell counts:** the paper has 13,173 high-quality cells and 323 dFB neurons; we have 11,385 and 113, with two of twelve runs missing.
 - **Software and cell calling:** the paper used Seurat 4.1 and STAR 2.6.1b, and kept barcodes up to the shoulder of the cumulative read curve. We used Seurat 5, STAR 2.7.11b and STARsolo EmptyDrops_CR, then the UMI and gene filters. Clusters can differ because of this.
 - **Re-clustering choices not given by the paper:** the number of principal components (we used 30) and the resolution (we used 0.2, the paper's resolution for the all-cell clustering).
 - **Per-run data:** the paper merged three replicates and gives no per-run or per-library cell counts.
 - **Low-quality runs:** SRR28053849 keeps 2 cells after QC, so the rested EGFP-negative fraction rests on SRR28053845 alone.
 - **GABAergic cells:** the paper notes a pair of GABAergic R23E10 cells that project to the suboesophageal ganglion. A VGlut-based selection excludes them by design.
+- **Code availability:** the authors' Code availability statement points only to the generic Broad Drop-seq Alignment Cookbook on GitHub (https://github.com/broadinstitute/Drop-seq) and the Seurat website. It does not link a repository with their own analysis scripts, so their exact filtering and clustering steps cannot be checked.
+- **Sub-cluster 2:** in the marker dotplot, glutamatergic sub-cluster 2 is also high for cv-c, Dop1R2, AstA-R1, EGFP and Eip93F, but we picked sub-cluster 5 because it holds the most R23E10 neurons. The paper's dFBN cluster may correspond to 5, 2 or both; sub-cluster 2 has not been examined.
 - **Batch letters:** A, B and C are inferred from run order and may not match the paper's three replicates.
 - **Condition split:** the dFB cells fall in two all-cell clusters whose sizes match the rested and sleep-deprived counts exactly; this has not been tested.
