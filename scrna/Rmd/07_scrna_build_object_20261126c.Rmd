@@ -1,0 +1,183 @@
+---
+title: "07 Build one Seurat object from the STARsolo outputs (GFP+ and GFP- fractions)"
+output: html_document
+---
+
+Reads the filtered STARsolo matrix for every finished run, labels each run (sorted population,
+rested or sleep-deprived, batch), merges, applies light QC, clusters, and saves one object to
+`data/objects/` (not committed). Follows Sarnataro et al. 2025: 800-10,000 UMIs, 200-5,000 genes,
+batch regressed, 10,000 variable features, 50 PCs, resolution 0.2; then VGlut+ cells are re-clustered
+and sub-clusters enriched for EGFP+ runs and EGFP reads are flagged as candidate 23E10 (dFB) neurons.
+
+```{r setup, message=FALSE}
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(dplyr)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "ragg")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("metadata")), error = function(e) getwd())
+obj_dir <- file.path(root, "data", "objects")
+fig_dir <- file.path(root, "scrna", "figures")
+tab_dir <- file.path(root, "scrna", "tables")
+for (d in c(obj_dir, fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+obj_file <- file.path(obj_dir, "sarnataro_gfp_seurat_20261126.rds")
+save_png <- function(p, name, w, h) {
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(file.path(fig_dir, name), p, width = w, height = h, dpi = 300, device = dev)
+  cat("wrote", file.path(fig_dir, name), "\n")
+}
+```
+
+## Settings
+
+```{r settings}
+res_dir <- "/Volumes/Lexar/sarnataro-2023/results"
+min_umi <- 800
+max_umi <- 10000
+min_genes <- 200
+max_genes <- 5000
+max_mito_pct <- 20
+n_var_features <- 10000
+n_dims <- 50
+cluster_res <- 0.2
+receptors <- c("5-HT1A", "5-HT1B", "5-HT2A", "5-HT2B", "5-HT7")
+glut_gene <- "VGlut"
+glut_n_dims <- 30
+glut_res <- 0.5
+cand_min_gfp_fraction <- 0.7
+cand_min_egfp_detect  <- 0.3
+
+sample_map <- data.frame(
+  run = paste0("SRR280538", c(40, 42, 43, 44, 45, 46, 47, 48, 49, 50)),
+  sorted = c("EGFP+", "EGFP+", "EGFP-", "EGFP+", "EGFP-", "EGFP+", "EGFP-", "EGFP+", "EGFP-", "EGFP+"),
+  condition = c("Sleep-deprived", "Rested", "Sleep-deprived", "Sleep-deprived", "Rested",
+                "Rested", "Sleep-deprived", "Sleep-deprived", "Rested", "Rested"),
+  batch = c("C", "C", "B", "B", "B", "B", "A", "A", "A", "A"),
+  stringsAsFactors = FALSE)
+sample_map
+```
+
+Batch is inferred from run order (C = four-file layout runs 40 and 42; B = runs 43 to 46; A = runs 47 to 50).
+Runs 39 and 41 (very large EGFP- runs) are not included.
+
+## Reader
+
+STARsolo writes plain-text barcodes, features and matrix files; this accepts plain or gzipped.
+
+```{r reader}
+read_solo <- function(d) {
+  f <- list.files(d, full.names = TRUE)
+  pick <- function(pat) grep(pat, basename(f), value = FALSE)[1]
+  path <- function(pat) f[pick(pat)]
+  op <- function(p) if (grepl("\\.gz$", p)) gzfile(p) else p
+  bc <- readLines(op(path("^barcodes")))
+  ft <- read.delim(op(path("^(features|genes)")), header = FALSE, stringsAsFactors = FALSE)
+  m <- Matrix::readMM(op(path("^matrix")))
+  m <- as(m, "CsparseMatrix")
+  rownames(m) <- make.unique(ft[[2]])
+  colnames(m) <- bc
+  m
+}
+```
+
+## Load
+
+```{r load}
+objs <- list()
+for (i in seq_len(nrow(sample_map))) {
+  r <- sample_map$run[i]
+  d <- file.path(res_dir, r, "Solo.out", "Gene", "filtered")
+  stopifnot(dir.exists(d))
+  m <- read_solo(d)
+  o <- CreateSeuratObject(m, project = r, min.cells = 0, min.features = 0)
+  o$run <- r
+  o$sorted <- sample_map$sorted[i]
+  o$condition <- sample_map$condition[i]
+  o$batch <- sample_map$batch[i]
+  objs[[r]] <- o
+  cat(r, ":", ncol(o), "cells,", nrow(o), "genes\n")
+}
+obj <- merge(objs[[1]], objs[-1], add.cell.ids = names(objs))
+if (packageVersion("Seurat") >= "5.0.0") obj <- JoinLayers(obj)
+cat("merged:", ncol(obj), "cells\n")
+```
+
+## QC (paper's thresholds)
+
+```{r qc}
+obj[["pct_mito"]] <- PercentageFeatureSet(obj, pattern = "^mt:")
+before <- table(obj$run)
+obj <- subset(obj, subset = nCount_RNA >= min_umi & nCount_RNA <= max_umi &
+                nFeature_RNA >= min_genes & nFeature_RNA <= max_genes & pct_mito <= max_mito_pct)
+after <- table(obj$run)
+print(data.frame(run = names(before), before = as.integer(before), after = as.integer(after[names(before)])))
+cnt <- GetAssayData(obj, layer = "counts")
+keep <- rownames(cnt)[Matrix::rowSums(cnt > 0) >= 3 | rownames(cnt) %in% receptors]
+obj <- subset(obj, features = keep)
+cat("cells:", ncol(obj), " genes:", nrow(obj), "\n")
+cat("receptors present:", paste(receptors[receptors %in% rownames(obj)], collapse = ", "), "\n")
+eg <- grep("EGFP", rownames(obj), ignore.case = TRUE, value = TRUE)
+cat("EGFP features found:", paste(eg, collapse = ", "), "\n")
+```
+
+## Normalise, regress batch, cluster
+
+```{r cluster}
+obj <- NormalizeData(obj)
+obj <- FindVariableFeatures(obj, nfeatures = n_var_features)
+obj <- ScaleData(obj, vars.to.regress = "batch")
+obj <- RunPCA(obj, npcs = n_dims, verbose = FALSE)
+obj <- FindNeighbors(obj, dims = 1:n_dims)
+obj <- FindClusters(obj, resolution = cluster_res)
+obj <- RunUMAP(obj, dims = 1:n_dims)
+print(table(obj$seurat_clusters, obj$sorted))
+```
+
+## Glutamatergic cells: re-cluster and find the 23E10 (dFB neuron) cluster
+
+```{r glut}
+dat <- GetAssayData(obj, layer = "data")
+stopifnot(glut_gene %in% rownames(dat))
+glut_cells <- colnames(obj)[as.numeric(dat[glut_gene, ]) > 0]
+cat("VGlut+ cells:", length(glut_cells), "\n")
+glut <- subset(obj, cells = glut_cells)
+glut <- FindVariableFeatures(glut, nfeatures = 3000)
+glut <- ScaleData(glut, vars.to.regress = "batch")
+glut <- RunPCA(glut, npcs = glut_n_dims, verbose = FALSE)
+glut <- FindNeighbors(glut, dims = 1:glut_n_dims)
+glut <- FindClusters(glut, resolution = glut_res)
+glut <- RunUMAP(glut, dims = 1:glut_n_dims)
+
+markers <- c("AstA-R1", "CG44153", "Eip93F")
+markers <- markers[markers %in% rownames(glut)]
+gd <- GetAssayData(glut, layer = "data")
+gc <- GetAssayData(glut, layer = "counts")
+egfp_det <- if (length(eg)) as.numeric(gc[eg[1], ]) > 0 else rep(FALSE, ncol(glut))
+df <- data.frame(cluster = glut$seurat_clusters, from_EGFP_pos = glut$sorted == "EGFP+", egfp = egfp_det)
+for (m in markers) df[[m]] <- as.numeric(gd[m, ]) > 0
+glut_tab <- df %>% group_by(cluster) %>%
+  summarise(cells = n(), pct_from_EGFPpos_runs = round(100 * mean(from_EGFP_pos)),
+            pct_with_EGFP_reads = round(100 * mean(egfp)),
+            across(all_of(markers), ~ round(100 * mean(.x)), .names = "pct_{.col}"), .groups = "drop") %>%
+  mutate(candidate_23E10 = pct_from_EGFPpos_runs >= 100 * cand_min_gfp_fraction &
+                           pct_with_EGFP_reads >= 100 * cand_min_egfp_detect) %>%
+  arrange(desc(pct_with_EGFP_reads))
+print(as.data.frame(glut_tab))
+write.csv(glut_tab, file.path(tab_dir, "glutamatergic_cluster_summary.csv"), row.names = FALSE)
+
+cand_clusters <- as.character(glut_tab$cluster[glut_tab$candidate_23E10])
+obj$glut_cluster <- NA_character_
+obj$glut_cluster[colnames(glut)] <- as.character(glut$seurat_clusters)
+obj$candidate_23E10 <- !is.na(obj$glut_cluster) & obj$glut_cluster %in% cand_clusters
+cat("candidate glutamatergic clusters:", paste(cand_clusters, collapse = ", "),
+    " cells:", sum(obj$candidate_23E10), "\n")
+```
+
+## Save
+
+```{r save}
+saveRDS(obj, obj_file)
+saveRDS(glut, sub("\\.rds$", "_glut.rds", obj_file))
+cat("saved", obj_file, "\n")
+```

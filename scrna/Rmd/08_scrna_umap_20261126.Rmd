@@ -1,0 +1,82 @@
+---
+title: "08 UMAP figures: clusters, sorted population, EGFP"
+output: html_document
+---
+
+Loads the saved Seurat object and draws three UMAPs (clusters with labels, EGFP+ versus EGFP- runs,
+EGFP expression). PNG only.
+
+```{r setup, message=FALSE}
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(dplyr)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "ragg")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("metadata")), error = function(e) getwd())
+obj_dir <- file.path(root, "data", "objects")
+fig_dir <- file.path(root, "scrna", "figures")
+tab_dir <- file.path(root, "scrna", "tables")
+for (d in c(obj_dir, fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+obj_file <- file.path(obj_dir, "sarnataro_gfp_seurat_20261126.rds")
+save_png <- function(p, name, w, h) {
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(file.path(fig_dir, name), p, width = w, height = h, dpi = 300, device = dev)
+  cat("wrote", file.path(fig_dir, name), "\n")
+}
+```
+
+## Load
+
+```{r load}
+obj <- readRDS(obj_file)
+um <- as.data.frame(Embeddings(obj, "umap")); names(um) <- c("UMAP1", "UMAP2")
+um$cluster <- obj$seurat_clusters
+um$sorted <- obj$sorted
+um$condition <- obj$condition
+eg <- grep("EGFP", rownames(obj), ignore.case = TRUE, value = TRUE)
+um$egfp <- if (length(eg)) as.numeric(GetAssayData(obj, layer = "data")[eg[1], ]) else 0
+um <- um[sample(nrow(um)), ]
+base <- theme_minimal(base_family = "Arial", base_size = 14) +
+  theme(panel.grid = element_blank(), plot.title = element_text(face = "bold", size = 14))
+darken <- function(cols, f = 0.55) rgb(t(col2rgb(cols) * f) / 255)
+```
+
+## Clusters
+
+```{r clusters}
+ncl <- nlevels(um$cluster)
+pal <- setNames(scales::hue_pal()(ncl), levels(um$cluster))
+cen <- um %>% group_by(cluster) %>% summarise(UMAP1 = median(UMAP1), UMAP2 = median(UMAP2), .groups = "drop")
+cen$col <- pal[as.character(cen$cluster)]
+p <- ggplot(um, aes(UMAP1, UMAP2, colour = cluster)) +
+  geom_point(size = 0.5) +
+  scale_colour_manual(values = pal, guide = "none") +
+  geom_label(data = cen, aes(label = cluster), fill = scales::alpha(cen$col, 0.25),
+             colour = darken(cen$col), label.size = 0, size = 6, fontface = "bold", family = "Arial") +
+  labs(title = "Drosophila brain single-cell RNA-seq: clusters (EGFP-positive and EGFP-negative runs combined)") +
+  base
+save_png(p, "umap_clusters.png", 8, 7)
+```
+
+## Sorted population
+
+```{r sorted}
+p <- ggplot(um, aes(UMAP1, UMAP2, colour = sorted)) +
+  geom_point(size = 0.5) +
+  scale_colour_manual(values = c("EGFP+" = "#0D0887", "EGFP-" = "#F89441"), name = "FACS fraction",
+                      labels = c("EGFP+" = "EGFP positive (R23E10-GAL4 neurons)", "EGFP-" = "EGFP negative")) +
+  guides(colour = guide_legend(override.aes = list(size = 4))) +
+  labs(title = "Cells coloured by FACS fraction") + base + theme(legend.position = "bottom", legend.text = element_text(size = 12))
+save_png(p, "umap_sorted_population.png", 8, 7.5)
+```
+
+## EGFP expression
+
+```{r egfp}
+p <- ggplot(um %>% arrange(egfp), aes(UMAP1, UMAP2, colour = egfp)) +
+  geom_point(size = 0.5) +
+  scale_colour_viridis_c(option = "plasma", name = "EGFP\\n(log-normalised)") +
+  labs(title = "EGFP transgene expression") + base
+save_png(p, "umap_EGFP_expression.png", 8, 7)
+```

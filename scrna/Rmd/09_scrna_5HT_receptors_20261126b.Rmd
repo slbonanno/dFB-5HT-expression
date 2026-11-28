@@ -1,0 +1,123 @@
+---
+title: "09 5-HT receptor expression: EGFP+ versus EGFP- cells and by cluster"
+output: html_document
+---
+
+Dot plots of the five Drosophila 5-HT receptor genes (5-HT1A, 5-HT1B, 5-HT2A, 5-HT2B, 5-HT7).
+Dot colour = mean log-normalised expression; dot size = percent of cells with reads.
+Tables are written to `scrna/tables/`. Candidate 23E10 cells come from notebook 07 (VGlut+ sub-clusters enriched for EGFP; provisional).
+
+```{r setup, message=FALSE}
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(dplyr)
+  library(ggplot2)
+})
+for (p in c("rprojroot", "ragg")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+root <- tryCatch(rprojroot::find_root(rprojroot::has_dir("metadata")), error = function(e) getwd())
+obj_dir <- file.path(root, "data", "objects")
+fig_dir <- file.path(root, "scrna", "figures")
+tab_dir <- file.path(root, "scrna", "tables")
+for (d in c(obj_dir, fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+obj_file <- file.path(obj_dir, "sarnataro_gfp_seurat_20261126.rds")
+save_png <- function(p, name, w, h) {
+  dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
+  ggsave(file.path(fig_dir, name), p, width = w, height = h, dpi = 300, device = dev)
+  cat("wrote", file.path(fig_dir, name), "\n")
+}
+```
+
+## Settings and load
+
+```{r load}
+receptors <- c("5-HT1A", "5-HT1B", "5-HT2A", "5-HT2B", "5-HT7")
+obj <- readRDS(obj_file)
+present <- receptors[receptors %in% rownames(obj)]
+cat("receptors found:", paste(present, collapse = ", "), "\n")
+cat("receptors missing:", paste(setdiff(receptors, present), collapse = ", "), "\n")
+expr <- as.matrix(GetAssayData(obj, layer = "data")[present, , drop = FALSE])
+meta <- obj@meta.data
+meta$cluster <- as.character(obj$seurat_clusters)
+
+summarise_groups <- function(group) {
+  do.call(rbind, lapply(present, function(g) {
+    d <- data.frame(group = group, x = expr[g, ])
+    d %>% group_by(group) %>%
+      summarise(avg_expr = mean(x), pct = 100 * mean(x > 0), cells = n(), .groups = "drop") %>%
+      mutate(gene = g)
+  }))
+}
+dot <- function(tab, title, xlab, out, w, h) {
+  p <- ggplot(tab, aes(x = group, y = gene, size = pct, colour = avg_expr)) +
+    geom_point() +
+    scale_colour_viridis_c(option = "plasma", name = "Mean expression\\n(log-normalised)") +
+    scale_size_continuous(range = c(1, 9), name = "Cells with reads (%)") +
+    scale_y_discrete(limits = rev(present)) +
+    labs(title = title, x = xlab, y = "5-HT receptor gene") +
+    theme_minimal(base_family = "Arial", base_size = 13) +
+    theme(plot.title = element_text(face = "bold", size = 13), axis.text.x = element_text(angle = 30, hjust = 1))
+  save_png(p, out, w, h)
+}
+```
+
+## By FACS fraction and condition (all cells)
+
+```{r by_sorted}
+grp <- paste0(ifelse(meta$sorted == "EGFP+", "EGFP positive", "EGFP negative"), ", ", meta$condition)
+tab1 <- summarise_groups(grp)
+tab1$group <- factor(tab1$group, levels = c("EGFP positive, Rested", "EGFP positive, Sleep-deprived",
+                                            "EGFP negative, Rested", "EGFP negative, Sleep-deprived"))
+write.csv(tab1, file.path(tab_dir, "5HT_receptors_by_sorted_population.csv"), row.names = FALSE)
+print(as.data.frame(tab1))
+dot(tab1, "5-HT receptor expression by FACS fraction and sleep condition", "FACS fraction and condition",
+    "dotplot_5HT_receptors_by_sorted_population.png", 7, 4.5)
+```
+
+## By cluster (provisional 23E10 clusters marked with an asterisk)
+
+```{r by_cluster}
+cand <- names(which(tapply(meta$candidate_23E10, meta$cluster, mean) >= 0.5))
+lab <- ifelse(meta$cluster %in% cand, paste0("Cluster ", meta$cluster, " *"), paste0("Cluster ", meta$cluster))
+tab2 <- summarise_groups(lab)
+ord <- unique(lab[order(as.integer(meta$cluster))])
+tab2$group <- factor(tab2$group, levels = ord)
+write.csv(tab2, file.path(tab_dir, "5HT_receptors_by_cluster.csv"), row.names = FALSE)
+dot(tab2, "5-HT receptor expression by cluster (* = provisional 23E10 cluster: mostly EGFP-positive, expresses EGFP)",
+    "Cluster", "dotplot_5HT_receptors_by_cluster.png", 9, 4.5)
+```
+
+## By glutamatergic sub-cluster (candidate 23E10 sub-clusters marked with an asterisk)
+
+```{r by_glut}
+gm <- meta[!is.na(meta$glut_cluster), ]
+gcand <- unique(gm$glut_cluster[gm$candidate_23E10])
+glab <- ifelse(gm$glut_cluster %in% gcand, paste0("Glutamatergic cluster ", gm$glut_cluster, " *"),
+               paste0("Glutamatergic cluster ", gm$glut_cluster))
+gexpr <- expr[, rownames(gm), drop = FALSE]
+tab4 <- do.call(rbind, lapply(present, function(g) {
+  data.frame(group = glab, x = gexpr[g, ]) %>% group_by(group) %>%
+    summarise(avg_expr = mean(x), pct = 100 * mean(x > 0), cells = n(), .groups = "drop") %>% mutate(gene = g)
+}))
+tab4$group <- factor(tab4$group, levels = unique(glab[order(as.integer(gm$glut_cluster))]))
+write.csv(tab4, file.path(tab_dir, "5HT_receptors_by_glutamatergic_cluster.csv"), row.names = FALSE)
+dot(tab4, "5-HT receptor expression in glutamatergic sub-clusters (* = candidate 23E10 dFB neurons)",
+    "Glutamatergic sub-cluster", "dotplot_5HT_receptors_by_glutamatergic_cluster.png", 9, 4.5)
+```
+
+## Candidate 23E10 cells only, by condition
+
+```{r cand_only}
+keep <- meta$candidate_23E10
+cat("provisional 23E10 cells:", sum(keep), "\n")
+if (sum(keep) > 0) {
+  e2 <- expr[, keep, drop = FALSE]
+  tab3 <- do.call(rbind, lapply(present, function(g) {
+    data.frame(group = meta$condition[keep], x = e2[g, ]) %>% group_by(group) %>%
+      summarise(avg_expr = mean(x), pct = 100 * mean(x > 0), cells = n(), .groups = "drop") %>% mutate(gene = g)
+  }))
+  write.csv(tab3, file.path(tab_dir, "5HT_receptors_candidate_23E10_by_condition.csv"), row.names = FALSE)
+  print(as.data.frame(tab3))
+  dot(tab3, "5-HT receptor expression in provisional 23E10 clusters, rested versus sleep-deprived",
+      "Condition", "dotplot_5HT_receptors_candidate_23E10.png", 6, 4.5)
+}
+```

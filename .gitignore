@@ -11,3 +11,4 @@ logs/
 *.Rdata
 .Rhistory
 .Rproj.user/
+data/objects/*.rds
